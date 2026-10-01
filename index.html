@@ -172,7 +172,7 @@ dt{color:var(--gray);font-size:12px;padding-top:2px}
       </div>
       <label>メールアドレス（任意・お知らせメール用）</label>
       <input id="setMail" type="email" inputmode="email" autocapitalize="off" spellcheck="false" placeholder="例：nakanishi@nakanishigm.com">
-      <p class="note">メールアドレスを登録しておくと、<b>申請が決裁・却下されたときにお知らせメール</b>が届きます（有休・半休はカレンダー入力の案内つき）。空欄でもアプリは問題なく使えます。決裁完了・却下は「一覧」タブのバッジでもお知らせします。</p>
+      <p class="note">メールアドレスを登録しておくと、<b>申請が決裁・却下されたときにお知らせメール</b>が届きます。空欄でもアプリは問題なく使えます。決裁完了・却下は「一覧」タブのバッジでもお知らせします。</p>
     </div>
     <div class="card">
       <h2>スマホへのお知らせ</h2>
@@ -560,6 +560,7 @@ function calSpec(a){
   return {title:"有休", allday:true, how:"終日の予定で登録"};
 }
 function calendarTodos(){
+  return [];   // カレンダーは自動登録になったため、入力の催促は出しません
   if(!S.name) return [];
   return APPS.filter(a=> calTarget(a) && a.status==="決裁完了"
     && a.name===S.name && !CALDONE[a.id]);
@@ -739,18 +740,12 @@ function openDetail(id){
   if(a.pdfUrl) dl+=`<dt>書類PDF</dt><dd><a href="${a.pdfUrl}" target="_blank">Driveで開く</a></dd>`;
   dl+=`</dl>`;
 
-  // 有給休暇の決裁後：LINE WORKSカレンダー入力のご案内
+   // 有給休暇・半休の決裁後：カレンダーは自動で登録される
   if(needsCalendar(a)){
-    const mine = (a.name===S.name);
-    const done = !!CALDONE[a.id];
-    dl = `<div class="calnote ${done?'ok':''}">
-      <div class="calnote-h">${icon(done?"check":"calendar",17)} ${done?"カレンダー入力済み":"LINE WORKSカレンダーに予定を入力してください"}</div>
-      <div class="calnote-b">${(()=>{ const c=calSpec(a); return mine
-        ? `予定を<b>${esc(c.how)}</b>し、件名に<b>「${esc(c.title)}」</b>と入力してください。誰がいつ休むのかを全員が確認できるようにするためです。`
-        : `この申請は決裁済みです。<b>申請者本人</b>がLINE WORKSカレンダーに「${esc(c.how)}／件名 ${esc(c.title)}」で登録します。`; })()}</div>
-      ${mine ? (done
-        ? `<button class="btn sub" style="margin:8px 0 0" onclick="calUndo('${a.id}')">入力済みを取り消す</button>`
-        : `<button class="btn ok" style="margin:8px 0 0" onclick="calDone('${a.id}')">${icon("check",17)}カレンダーに入力しました</button>`) : ""}
+    const ttl = a.type==="hankyu" ? (a.subtype||"半休") : "有休";
+    dl = `<div class="calnote ok">
+      <div class="calnote-h">${icon("check",17)} カレンダーは自動で登録されます</div>
+      <div class="calnote-b">「全社：休暇予定」カレンダーに、件名<b>「${esc(a.name)}　${esc(ttl)}」</b>・終日で自動登録されます（反映まで最大5分）。ご自身での入力は不要です。</div>
     </div>` + dl;
   }
 
