@@ -60,7 +60,7 @@ textarea{min-height:70px}
 .calnote.ok .calnote-b{color:#2d4a35}
 .calnote-b b{color:#c0400a}
 .calnote-i{background:#fff;border:1px solid #f0d6a8;border-radius:8px;padding:7px 10px;margin-top:7px;font-size:13px;font-weight:bold;color:var(--blue-d);cursor:pointer}
-.st.取下げ{background:var(--gray)}.st.送信待ち{background:#7a869a}
+.st.取下げ{background:var(--gray)}.st.取消{background:#6d4c9f}.st.送信待ち{background:#7a869a}
 .empty{text-align:center;color:var(--gray);padding:30px 0;font-size:13px}
 .hide{display:none}
 #modal{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:20;display:none;align-items:flex-end;justify-content:center}
@@ -595,6 +595,11 @@ function noticeTargets(){
       key:"s|"+a.id+"|"+a.status,
       title:(a.status==="決裁完了" ? "決裁完了" : "却下")+"のお知らせ",
       body:TYPE_NAMES[a.type]+"が"+(a.status==="決裁完了" ? "承認されました" : "却下されました")}));
+  // 自分が承認した申請が、申請者本人に取消されたとき
+  if(S.role) APPS.filter(a=>a.status==="取消" && (a.approvals||[]).some(p=>p.role===S.role))
+    .forEach(a=>out.push({
+      key:"c|"+a.id, title:"決裁後の取消",
+      body:(a.name||"")+"さんの"+TYPE_NAMES[a.type]+"が取消されました"}));
   return out;
 }
 function seedNoticed(){
@@ -737,9 +742,17 @@ function openDetail(id){
   dl+=`<dt>${a.type==="kyujitsu"||a.type==="yakan"?"理由":"事由"}</dt><dd>${esc(a.reason)}</dd>`;
   if(a.note) dl+=`<dt>備考</dt><dd>${esc(a.note)}</dd>`;
   if(a.status==="却下") dl+=`<dt>却下</dt><dd>${esc(a.rejectedBy||"")}<br>${esc(a.rejectReason||"")}</dd>`;
+  if(a.status==="取消") dl+=`<dt>取消</dt><dd>申請者本人が取消${a.canceledAt?`（${wareki(a.canceledAt)}）`:""}${a.cancelReason?`<br>理由：${esc(a.cancelReason)}`:""}</dd>`;
   if(a.pdfUrl) dl+=`<dt>書類PDF</dt><dd><a href="${a.pdfUrl}" target="_blank">Driveで開く</a></dd>`;
   dl+=`</dl>`;
 
+  // 取消したとき：カレンダーの予定も自動で消える
+  if(a.status==="取消" && calAuto(a)){
+    dl = `<div class="calnote">
+      <div class="calnote-h">${icon("calendar",17)} カレンダーの予定は自動で削除されます</div>
+      <div class="calnote-b">この申請は取消されました。LINE WORKSカレンダーに入っていた予定は<b>自動で削除されます</b>（反映まで最大5分）。ご自身での削除は不要です。</div>
+    </div>` + dl;
+  }
    // 有給休暇・半休の決裁後：カレンダーは自動で登録される
   if(needsCalendar(a)){
     const ttl = a.type==="hankyu" ? (a.subtype||"半休") : "有休";
@@ -766,6 +779,9 @@ function openDetail(id){
   }
   if(a.status==="申請中" && a.name===S.name){
     btns+=`<button class="btn sub" onclick="cancelApp('${a.id}')">申請を取下げる</button>`;
+  }
+  if(a.status==="決裁完了" && a.name===S.name){
+    btns+=`<button class="btn ng" onclick="cancelApproved('${a.id}')">${icon("x",18)}この申請を取消す</button>`;
   }
   if(S.adminKey){
     btns+=`<button class="btn ng" onclick="adminDeleteApp('${a.id}')">${icon("trash",18)}この申請を削除（管理者）</button>`;
@@ -797,6 +813,28 @@ function reject(id){
   if(a){ a.status="却下"; a.rejectReason=reason; a.rejectedBy=S.role+"　"+S.name; saveLocal(); markSeen(a); }
   queueAction({action:"reject", id:id, role:S.role, key:S.key, approverName:S.name, comment:reason});
   closeModal(); toast("却下しました"); renderApprove(); renderList();
+}
+/* 決裁が終わったあとに、申請者本人が取消す。
+   カレンダーの予定はサーバ側（LINE WORKSカレンダー連携）が自動で削除します。 */
+function calAuto(a){
+  return calTarget(a) || a.type==="kyujitsu" || a.type==="yakan";
+}
+function cancelApproved(id){
+  const a=APPS.find(x=>x.id===id); if(!a) return;
+  if(a.name!==S.name){ toast("本人以外は取消できません"); return; }
+  if(a.status!=="決裁完了"){ toast("決裁が完了した申請だけ取消せます"); return; }
+  const msg = "決裁が終わったこの申請を取消します。\n\n"
+    + (calAuto(a) ? "・LINE WORKSカレンダーの予定も自動で削除されます（最大5分）\n" : "")
+    + "・承認した方にも通知されます\n\nよろしいですか？";
+  if(!confirm(msg)) return;
+  const reason=prompt("取消の理由（承認した方に通知されます）","");
+  if(reason===null) return;
+  a.status="取消"; a.canceledAt=todayISO(); a.cancelReason=reason;
+  saveLocal(); markSeen(a);
+  queueAction({action:"cancel", id:id, name:S.name, comment:reason});
+  closeModal();
+  toast(calAuto(a) ? "取消しました（カレンダーも自動で削除されます）" : "取消しました");
+  renderList(); renderApprove(); updateBadge();
 }
 function adminDeleteApp(id){
   if(!confirm("管理者としてこの申請を完全に削除します。元に戻せません。よろしいですか？")) return;
