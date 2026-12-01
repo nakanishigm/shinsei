@@ -24,6 +24,8 @@ main{max-width:640px;margin:0 auto;padding:12px}
 .tabbar button .ic{display:block;height:24px;margin-bottom:2px}
 .tabbar button .ic svg{display:block;margin:0 auto}
 .tabbar button.on{color:var(--blue);font-weight:600}
+table.rt{width:100%;border-collapse:collapse;font-size:13px}
+table.rt td{border-bottom:1px solid var(--line);padding:6px 4px;vertical-align:middle}
 .badge-dot{position:relative}
 .badge-dot[data-n]:not([data-n="0"])::after{content:attr(data-n);position:absolute;top:2px;right:22%;background:var(--ng);color:#fff;font-size:10px;border-radius:9px;padding:0 5px;line-height:15px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(16,35,60,.05)}
@@ -210,6 +212,7 @@ dt{color:var(--gray);font-size:12px;padding-top:2px}
         <button type="button" class="pwtoggle" onclick="togglePw('setAdminKey',this)" title="表示/非表示"><span class="ic" data-ic="eye" data-s="18"></span></button>
       </div>
       <p class="note">管理者キーを入力すると、申請の詳細画面から誤登録データの削除ができます。一般の方は空欄のままにしてください。</p>
+      <button class="btn sub hide" id="rosterBtn" onclick="openRoster()"><span class="ic" data-ic="list" data-s="18"></span>通知の名簿を確認する</button>
     </div>
     <button class="btn" onclick="saveSettings()">設定を保存</button>
     <button class="btn sub" onclick="copySettingsUrl()">設定を引き継ぐURLをコピー</button>
@@ -392,6 +395,7 @@ function loadSettings(){
   $("setAdminKey").value=S.adminKey||"";
   if(SYNC_URL){ $("urlInputWrap").classList.add("hide"); $("urlBuiltin").classList.remove("hide"); }
   renderNotifyBtn();
+  renderRosterBtn();
 }
 function saveSettings(){
   const sei=$("setSei").value.trim(), mei=$("setMei").value.trim();
@@ -404,6 +408,7 @@ function saveSettings(){
   localStorage.setItem("shinsei_settings", JSON.stringify(S));
   backupSettings(S);
   toast("設定を保存しました");
+  renderRosterBtn();
   renderNeedSetup();
   sync(false);
 }
@@ -836,6 +841,106 @@ function cancelApproved(id){
   toast(calAuto(a) ? "取消しました（カレンダーも自動で削除されます）" : "取消しました");
   renderList(); renderApprove(); updateBadge();
 }
+/* ===== 通知の名簿（管理者のみ） =====
+   LINE WORKSの社員名簿はサーバ側が1日1回自動で取り込みます。
+   ここでは「誰に通知が届く状態か」を確認し、届かない人だけ手で対応づけます。 */
+let ROSTER = null;
+
+function renderRosterBtn(){
+  const b=$("rosterBtn"); if(!b) return;
+  b.classList.toggle("hide", !S.adminKey);
+}
+async function rosterCall(action, extra){
+  const url = syncUrl();
+  if(!url){ toast("同期URLが設定されていません"); return null; }
+  const body = Object.assign({action:action, key:S.adminKey}, extra||{});
+  const res = await fetch(url, {method:"POST", headers:{"Content-Type":"text/plain"},
+                               body: JSON.stringify({actions:[body]})});
+  const data = await res.json();
+  if(data && Array.isArray(data.apps)){ APPS = data.apps; saveLocal(); }
+  const r = data && data.result;
+  if(r && r.error){ toast("⚠ " + r.error); return null; }
+  if(r && r.data && r.data.roster){ ROSTER = r.data.roster; return ROSTER; }
+  return null;
+}
+async function openRoster(){
+  if(!S.adminKey){ toast("管理者キーが必要です"); return; }
+  $("modalBox").innerHTML = `<div class="mhead"><b>通知の名簿</b><button class="x" onclick="closeModal()">✕</button></div>
+    <p class="note" style="padding:14px">読み込んでいます…</p>`;
+  $("modal").classList.add("on");
+  const r = await rosterCall("roster");
+  if(!r){ closeModal(); return; }
+  drawRoster();
+}
+async function rosterSync(){
+  toast("LINE WORKSから取り込んでいます…");
+  const r = await rosterCall("rosterSync");
+  if(r){ drawRoster(); toast("名簿を更新しました（" + r.count + "名）"); }
+}
+async function rosterMap(name){
+  const sel = $("rmap_" + cssId(name));
+  const v = sel ? sel.value : "";
+  const nm = v ? (ROSTER.users.find(u=>u.id===v)||{}).name : "";
+  const r = await rosterCall("rosterMap", {appName:name, userId:v, lwName:nm});
+  if(r){ drawRoster(); toast(v ? "対応づけました" : "解除しました"); }
+}
+function cssId(s){ return String(s).replace(/[^0-9A-Za-z]/g, c=>"_"+c.charCodeAt(0)); }
+
+function drawRoster(){
+  const r = ROSTER; if(!r) return;
+  const when = r.at ? new Date(r.at).toLocaleString("ja-JP",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}) : "まだ取り込んでいません";
+  const ng = r.people.filter(p=>!p.ok);
+  const okn = r.people.length - ng.length;
+
+  const opts = u => `<option value="">（選んでください）</option>` +
+    r.users.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}${x.email?"（"+esc(x.email)+"）":""}</option>`).join("");
+
+  let h = `<div class="mhead"><b>通知の名簿</b><button class="x" onclick="closeModal()">✕</button></div>`;
+
+  h += `<div class="calnote ${ng.length?'':'ok'}">
+    <div class="calnote-h">${icon(ng.length?"clock":"check",17)} ${ng.length ? ng.length+"名に通知が届きません" : "全員に通知が届きます"}</div>
+    <div class="calnote-b">LINE WORKSの名簿：<b>${r.count}名</b>（取り込み ${esc(when)}）<br>
+    申請したことがある ${r.people.length}名のうち、<b>${okn}名</b>に届きます。名簿は毎日自動で取り込まれます。</div>
+  </div>
+  <button class="btn sub" style="margin-top:0" onclick="rosterSync()">${icon("refresh",18)}いますぐ取り込み直す</button>`;
+
+  if(ng.length){
+    h += `<div class="card"><h2>通知が届かない人</h2>
+      <p class="note">LINE WORKSの名簿に同じ氏名が見つかりませんでした。下から選んで対応づけてください。</p>`;
+    ng.forEach(p=>{
+      h += `<div style="border-top:1px solid var(--line);padding:9px 0">
+        <b>${esc(p.name)}</b>${p.dept?`<span style="color:var(--gray);font-size:12px">（${esc(p.dept)}）</span>`:""}
+        <select id="rmap_${cssId(p.name)}" style="margin-top:5px">${opts()}</select>
+        <button class="btn sm" style="margin:6px 0 0" onclick="rosterMap('${esc(p.name).replace(/'/g,"\\'")}')">この人に対応づける</button>
+      </div>`;
+    });
+    h += `</div>`;
+  }
+
+  h += `<div class="card"><h2>役職の対応</h2><table class="rt">`;
+  r.roles.forEach(x=>{
+    h += `<tr><td style="white-space:nowrap">${esc(x.role)}</td><td>${esc(x.name||"（未設定）")}</td>
+      <td style="text-align:right;white-space:nowrap">${x.ok?'<span style="color:var(--ok)">○ 届く</span>':'<span style="color:var(--ng)">× 届かない</span>'}</td></tr>`;
+  });
+  h += `</table><p class="note">役職が変わったときは、スクリプトの「宛先リスト」の氏名を書き換えてください。</p></div>`;
+
+  const man = Object.keys(r.manual||{});
+  if(man.length){
+    h += `<div class="card"><h2>手で対応づけた分</h2><table class="rt">`;
+    man.forEach(k=>{
+      h += `<tr><td>${esc(k)}</td><td>→ ${esc((r.manual[k]||{}).name||"")}</td>
+        <td style="text-align:right"><button class="btn sm ng" style="margin:0;padding:4px 10px" onclick="rosterUnmap('${esc(k).replace(/'/g,"\\'")}')">解除</button></td></tr>`;
+    });
+    h += `</table></div>`;
+  }
+
+  $("modalBox").innerHTML = h;
+}
+async function rosterUnmap(name){
+  const r = await rosterCall("rosterMap", {appName:name, userId:""});
+  if(r){ drawRoster(); toast("解除しました"); }
+}
+
 function adminDeleteApp(id){
   if(!confirm("管理者としてこの申請を完全に削除します。元に戻せません。よろしいですか？")) return;
   APPS = APPS.filter(x=>x.id!==id); saveLocal();
